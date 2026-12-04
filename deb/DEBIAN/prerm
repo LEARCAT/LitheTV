@@ -1,0 +1,17 @@
+#!/bin/sh
+# 卸载前：停止正在运行的 LitheTV 服务与托盘
+pkill -f '[l]ibretv_qt_tray.py' 2>/dev/null || true
+pkill -f '[l]ibretv_tray.py' 2>/dev/null || true
+# 停止 node 服务（精确匹配 app/server.js）
+for p in /proc/[0-9]*; do
+    pid="${p##*/}"
+    cmd="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null || true)"
+    case "$cmd" in
+        *lithetv/app/server.js*|*share/lithetv/app/server.js*)
+            kill "$pid" 2>/dev/null || true ;;
+    esac
+done
+sleep 0.5
+# 更新器可能留下的临时/历史备份文件不在 deb 清单内，卸载时一并清掉，避免残留
+rm -rf /usr/share/lithetv/app.bak /usr/share/lithetv/app.new /usr/share/lithetv/app.old
+exit 0

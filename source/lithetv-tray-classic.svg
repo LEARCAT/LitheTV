@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" version="1">
+  <!-- 旧版图标精确复刻：按旧 deb 内 tray-icon.png 的像素坐标重建，纯色硬边、无软阴影 -->
+  <!-- 紫色胶片底：满幅 x 0..64, y 1..52, 圆角约 3 -->
+  <rect x="0" y="1" width="64" height="51" rx="3" fill="#863EA7"/>
+  <!-- 齿孔：左侧 x3..10，右侧 x54..61，各 4 个，y=9/18/28/37 高 7 -->
+  <g fill="#5E2C75">
+    <rect x="3"  y="9"  width="7" height="7" rx="1"/>
+    <rect x="3"  y="18" width="7" height="7" rx="1"/>
+    <rect x="3"  y="28" width="7" height="7" rx="1"/>
+    <rect x="3"  y="37" width="7" height="7" rx="1"/>
+    <rect x="54" y="9"  width="7" height="7" rx="1"/>
+    <rect x="54" y="18" width="7" height="7" rx="1"/>
+    <rect x="54" y="28" width="7" height="7" rx="1"/>
+    <rect x="54" y="37" width="7" height="7" rx="1"/>
+  </g>
+  <!-- 白色播放三角：(23,14) (23,38) (42,26) -->
+  <path d="M23 14 L23 38 L42 26 Z" fill="#FFFFFF"/>
+  <!-- 橙色双音符：竖杆 x34..39 从 y28 到 y46，横杆斜连右上至 x59 -->
+  <path d="M36.5 46 L36.5 28 L59 23 L59 41" fill="none" stroke="#FF5722" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- 琥珀色音符头：左 (32,52) 右 (55,49) -->
+  <ellipse cx="32" cy="52" rx="8" ry="7" fill="#FF9800"/>
+  <ellipse cx="55" cy="49" rx="8" ry="7" fill="#FF9800"/>
+</svg>

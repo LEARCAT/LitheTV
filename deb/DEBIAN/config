@@ -1,0 +1,14 @@
+#!/bin/sh
+# debconf 预配置：选择密码方式（默认/手动），端口固定 8080 不询问
+set -e
+. /usr/share/debconf/confmodule
+
+db_input high lithetv/password-mode || true
+db_go || true
+
+# 仅当选择「手动输入密码」时才追问密码
+db_get lithetv/password-mode
+if [ "$RET" = "手动输入密码" ]; then
+    db_input high lithetv/password || true
+    db_go || true
+fi

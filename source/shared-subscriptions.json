@@ -1,0 +1,29 @@
+[
+  {
+    "url": "https://raw.githubusercontent.com/haojun19980728-prog/libretv-source-list/main/libretv-sources.json",
+    "name": "LibreTV 双源合集"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/rapier15sapper/ew/refs/heads/main/test.json"
+  },
+  {
+    "url": "http://xhztv.top/4k.json"
+  },
+  {
+    "url": "https://szyyds.cn/tv/x.json"
+  },
+  {
+    "url": "https://ys.cxkjg.cn/api/provide/tvbox"
+  },
+  {
+    "url": "https://raw.liucn.cc/box/m.json"
+  },
+  {
+    "url": "https://cdn.jsdelivr.net/gh/rss1126/libretv-sources@fa4eb6c/libretv-sources.json",
+    "name": "豆包整理 · 短剧+影视+直播 全量源"
+  },
+  {
+    "url": "https://cdn.jsdelivr.net/gh/rss1126/libretv-sources@main/libretv-sources.json",
+    "name": "豆包整理 · 短剧+影视+直播 全量源"
+  }
+]

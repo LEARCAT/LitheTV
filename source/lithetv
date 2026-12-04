@@ -1,0 +1,77 @@
+#!/bin/sh
+# LitheTV 命令入口（FHS 布局，仿短剧猫 shortdramacat wrapper）
+#   lithetv                 → 初始化数据目录 + 起服务 + 托盘 + 打开播放窗口
+#   lithetv player|restart|status|stop|ensure-service|make-icon
+#                           → 子命令转发给控制器（高级用法）
+#
+# 数据目录：~/.local/share/lithetv（XDG_DATA_HOME 优先）。
+# 首次运行会从旧版 LibreTV 的 ~/.local/share/libretv 迁移用户数据，旧目录保留不删。
+SHARE=/usr/share/lithetv
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/lithetv"
+OLD_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/libretv"
+export LIBRETV_DATA="$DATA"      # 内部环境变量名保持 LIBRETV_DATA（app 补丁依赖，勿改）
+CTL="$SHARE/lithetv_tray.py"
+PY=/usr/bin/python3
+
+# 子命令 → 直接转发给控制器
+case "$1" in
+    player|restart|status|stop|ensure-service|make-icon)
+        # 迁移也要生效，否则子命令读到空目录
+        if [ ! -d "$DATA" ] && [ -d "$OLD_DATA" ]; then
+            mkdir -p "$DATA"
+            for f in shared-sources.json shared-subscriptions.json .env; do
+                [ -f "$OLD_DATA/$f" ] && cp -n "$OLD_DATA/$f" "$DATA/$f" 2>/dev/null || true
+            done
+            chmod 600 "$DATA/.env" 2>/dev/null || true
+        fi
+        exec "$PY" "$CTL" "--$1"
+        ;;
+esac
+
+mkdir -p "$DATA"
+
+# 0) 从旧版 LibreTV 迁移用户数据（仅新目录无数据时；旧目录完整保留做备份）
+if [ -d "$OLD_DATA" ] && [ ! -f "$DATA/shared-sources.json" ]; then
+    for f in shared-sources.json shared-subscriptions.json .env; do
+        if [ -f "$OLD_DATA/$f" ] && [ ! -e "$DATA/$f" ]; then
+            cp -n "$OLD_DATA/$f" "$DATA/$f" 2>/dev/null || true
+        fi
+    done
+    chmod 600 "$DATA/.env" 2>/dev/null || true
+    echo "[LitheTV] 已从旧目录 $OLD_DATA 迁移用户数据（旧目录保留）"
+fi
+
+# 1) 首次运行初始化：默认源与 .env 从只读程序目录复制到可写数据目录
+if [ ! -f "$DATA/shared-sources.json" ] && [ -f "$SHARE/default-sources.json" ]; then
+    cp "$SHARE/default-sources.json" "$DATA/shared-sources.json"
+fi
+if [ ! -f "$DATA/shared-subscriptions.json" ] && [ -f "$SHARE/default-subscriptions.json" ]; then
+    cp "$SHARE/default-subscriptions.json" "$DATA/shared-subscriptions.json"
+fi
+if [ ! -f "$DATA/.env" ] && [ -f "$SHARE/.env.default" ]; then
+    cp "$SHARE/.env.default" "$DATA/.env"
+    chmod 600 "$DATA/.env"
+fi
+# 2) 确保服务已运行
+"$PY" "$CTL" --ensure-service
+
+# 3) 生成系统托盘（先清旧实例，Qt 托盘自带单实例锁）
+if [ -f "$DATA/tray.pid" ]; then
+    old_pid="$(cat "$DATA/tray.pid" 2>/dev/null || true)"
+    case "$old_pid" in
+        ''|*[!0-9]*) ;;
+        *) kill "$old_pid" 2>/dev/null || true ;;
+    esac
+fi
+pkill -f '[l]ithetv_qt_tray.py' 2>/dev/null || true
+# 兼容清理：若旧版 LibreTV 托盘仍在运行，一并停掉，避免双托盘
+pkill -f '[l]ibretv_qt_tray.py' 2>/dev/null || true
+sleep 0.2
+rm -f "$DATA/tray.pid" 2>/dev/null || true
+: > "$DATA/tray.log"
+cd "$SHARE"
+setsid "$PY" "$SHARE/lithetv_qt_tray.py" >> "$DATA/tray.log" 2>&1 < /dev/null &
+
+# 4) 打开/切换播放窗口
+"$PY" "$CTL" --player
+exit 0

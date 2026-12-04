@@ -1,0 +1,17 @@
+Template: lithetv/password-mode
+Type: select
+Choices: 使用默认密码 89887523, 手动输入密码
+Default: 使用默认密码 89887523
+Description: 选择访问密码设置方式：
+ LitheTV 必须设置访问密码才能登录。请选择：
+ .
+ 使用默认密码 89887523 —— 直接采用预设密码，无需再输入。
+ 手动输入密码 —— 下一步请输入自定义密码。
+ .
+ 安装后可用 sudo dpkg-reconfigure lithetv 重新选择。
+
+Template: lithetv/password
+Type: password
+Description: 自定义访问密码（必填，不能留空）：
+ 请输入用于登录 LitheTV 的密码，本机和局域网其它终端都将使用此密码。
+ 不能留空；若直接回车将回退为默认密码 89887523。

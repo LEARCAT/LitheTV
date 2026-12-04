@@ -1,0 +1,28 @@
+# 打包产物不入库（deb 统一输出到开发目录）
+*.deb
+*.dsc
+*.changes
+*.buildinfo
+.debbuild-*/
+deb*build*/
+.build-tmp*/
+# 打包暂存里由 source/ 同步进来的程序文件（属构建产物）
+deb/usr/bin/lithetv
+deb/usr/share/lithetv/app/
+deb/usr/share/lithetv/runtime/
+deb/usr/share/lithetv/*.py
+deb/usr/share/lithetv/start.sh
+deb/usr/share/lithetv/default-*.json
+deb/usr/share/pixmaps/lithetv.png
+deb/usr/share/icons/hicolor/*/apps/lithetv.png
+deb/usr/share/doc/lithetv/NOTICE.md
+# 运行态
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.swp
+.DS_Store
+# 内嵌上游产物不入库（随服务器通道从上游 release 获取）
+source/app/
+source/runtime/

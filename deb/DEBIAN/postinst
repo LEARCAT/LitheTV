@@ -1,0 +1,66 @@
+#!/bin/sh
+# 安装后配置：写系统默认密码模板、刷新图标与桌面数据库
+set -e
+. /usr/share/debconf/confmodule
+
+SHARE=/usr/share/lithetv
+
+# 端口固定 8080，安装时不询问
+PORT=8080
+
+# 密码：按用户选择——默认密码 或 手动输入
+db_get lithetv/password-mode
+MODE="$RET"
+db_get lithetv/password
+PASSWORD="$RET"
+if [ "$MODE" != "手动输入密码" ]; then
+    PASSWORD="89887523"        # 选默认：忽略残留输入，强制默认密码
+fi
+[ -n "$PASSWORD" ] || PASSWORD="89887523"   # 手动输入留空也回退默认
+
+# 系统默认配置模板（wrapper 首次运行时复制到 XDG 数据目录）
+cat > "$SHARE/.env.default" <<EOF
+PASSWORD=$PASSWORD
+PORT=$PORT
+EOF
+chmod 644 "$SHARE/.env.default"
+
+# 权限：程序只读，命令入口可执行
+chmod 755 /usr/bin/lithetv "$SHARE"/*.py "$SHARE/start.sh" "$SHARE/runtime/node" 2>/dev/null || true
+
+# dpkg-reconfigure 重设时，若用户数据目录已存在则同步更新 .env
+OWNER="${SUDO_USER:-${LOGNAME:-}}"
+if [ -n "$OWNER" ] && id "$OWNER" >/dev/null 2>&1; then
+    DATA_HOME="$(su - "$OWNER" -c 'printf %s "${XDG_DATA_HOME:-$HOME/.local/share}"' 2>/dev/null || printf '%s/.local/share' "$(getent passwd "$OWNER" | cut -d: -f6)")"
+    UDATA="$DATA_HOME/lithetv"
+    if [ -d "$UDATA" ] && [ -f "$UDATA/.env" ]; then
+        cat > "$UDATA/.env" <<EOF
+PASSWORD=$PASSWORD
+PORT=$PORT
+EOF
+        chmod 600 "$UDATA/.env"
+        chown "$OWNER" "$UDATA/.env" 2>/dev/null || true
+    fi
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+
+db_set lithetv/password "" 2>/dev/null || true
+db_fset lithetv/password seen false 2>/dev/null || true
+db_fset lithetv/password-mode seen false 2>/dev/null || true
+
+echo ""
+echo "LitheTV 安装完成."
+echo "  启动: 应用菜单「LitheTV」或命令: lithetv"
+echo "  地址: http://localhost:$PORT  (局域网: http://<本机IP>:$PORT)"
+echo "  密码: $PASSWORD"
+echo "  修改密码: sudo dpkg-reconfigure lithetv"
+echo ""
+
+db_stop || true
+exit 0

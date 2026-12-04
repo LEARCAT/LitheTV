@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LitheTV
+GenericName=LitheTV Media Player
+Comment=打开 LitheTV 播放器（自动生成系统托盘）
+Comment[zh_CN]=打开 LitheTV 播放器（自动生成系统托盘）
+Exec=/usr/bin/lithetv
+Icon=lithetv
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=lithetv;video;player;影视;
+StartupWMClass=LitheTV
+StartupNotify=true

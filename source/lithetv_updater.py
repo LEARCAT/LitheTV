@@ -9,7 +9,7 @@
     双源取高，从 assets 里找 .deb（缺则拼标准路径），下载后提权 dpkg -i
     安装（sudo -n → pkexec → xdg-open 兜底），跟轻格壁纸/分窗一致。
 
-双版本号：桌面端版本（VERSION 文件，如 0.1.00）与服务器版本（上游 app
+双版本号：桌面端版本（VERSION 文件，如 0.1.01）与服务器版本（上游 app
 的 package.json，如 2.24.1）分开显示，通知里两个都写出来。
 
 设计要点：
@@ -101,7 +101,7 @@ def http_get(url, timeout=15):
 
 
 def desktop_version():
-    """桌面端版本（如 0.1.00）：优先读 VERSION 文件，读不到退回 dpkg 查询。
+    """桌面端版本（如 0.1.01）：优先读 VERSION 文件，读不到退回 dpkg 查询。
 
     VERSION 是普通数据文件，打包时曾因 umask 077 被装成 600（nobody 所有），
     普通用户的更新器读不到 → 通知里显示“桌面端 v?”。打包脚本已修正为 644，

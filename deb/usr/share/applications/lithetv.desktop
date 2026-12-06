@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=LitheTV
-GenericName=LitheTV Media Player
-Comment=打开 LitheTV 播放器（自动生成系统托盘）
-Comment[zh_CN]=打开 LitheTV 播放器（自动生成系统托盘）
+Name=轻格视频
+GenericName=LitheTV
+Comment=打开轻格视频播放器（自动生成系统托盘）
+Comment[zh_CN]=打开轻格视频播放器（自动生成系统托盘）
 Exec=/usr/bin/lithetv
 Icon=lithetv
 Terminal=false

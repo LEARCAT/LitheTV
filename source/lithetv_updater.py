@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""LitheTV 更新器（提醒机制参考短剧猫，更新方式参考轻格壁纸/分窗）。
+"""LitheTV 更新器（提醒机制参考短剧猫，两条通道都走 dpkg 事务入口）。
 
 两条独立更新通道：
   · 服务器（程序本体，上游 LibreTV）：读 LibreSpark/LibreTV 的 GitHub releases
-    （+ghfast 镜像），下载 standalone.tar.gz + SHA256SUMS 校验，原子替换 app/
-    并重打共享源补丁。上游没有 Gitee 仓库，所以这条只有 GitHub 一个源。
+    （+ghfast 镜像），下载 standalone.tar.gz + SHA256SUMS 校验，在临时目录打
+    共享源补丁，封成只含 app/ 的 deb，再用
+    `deepin-immutable-ctl admin exec -- dpkg -i` 安装（普通发行版直接 dpkg -i）。
+    这一步与短剧猫/轻格壁纸走的是同一事务入口——deepin immutable 的 admin exec
+    只支持 dpkg/apt、file-op 只支持单文件，旧版用 cp -r 替换整个 app/ 目录
+    会被只读 overlay 拒绝（2026-12-10 更新失败的根因）。
   · 桌面封装（我们自己的）：读 learcar/lithetv 的 Gitee / GitHub releases，
     双源取高，从 assets 里找 .deb（缺则拼标准路径），下载后提权 dpkg -i
-    安装（sudo -n → pkexec → xdg-open 兜底），跟轻格壁纸/分窗一致。
+    安装（sudo -n → pkexec → xdg-open 兜底）。
 
-双版本号：桌面端版本（VERSION 文件，如 0.1.01）与服务器版本（上游 app
-的 package.json，如 2.24.1）分开显示，通知里两个都写出来。
+双版本号：桌面端版本（VERSION 文件，如 0.1.03）与服务器版本（上游 app
+的 package.json，如 2.24.3）分开显示，通知里两个都写出来。
 
 设计要点：
   · 多源取高：任一源 403/限流/不可达一律静默跳过，不算错误。
@@ -18,8 +22,10 @@
   · 简洁通知：更新全程只在开始和结束各弹一条，不做进度条、不原地刷新
     （旧版逐字节读 curl stderr 并同步弹 gdbus，会堵管道导致下载卡死）。
   · 顺序：点「软件更新」一次走完两个通道——先装桌面端 deb，再检查并
-    原子替换服务器 app，避免 deb 内嵌的旧 app 覆盖掉已更新的服务器。
+    更新服务器 app，避免 deb 内嵌的旧 app 覆盖掉已更新的服务器。
     托盘已无单独「更新服务」入口；--update-server 仅作内部/手动备用。
+  · 补丁强校验：status/source_test/前端三处标记缺一不可，缺任一处即中止
+    更新，绝不把无补丁的上游原版装进系统（2026-12-02 事故教训）。
 
 用法：
   lithetv_updater.py --startup        启动静默检查（托盘启动时调用）
@@ -31,6 +37,7 @@
 import fcntl
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -101,7 +108,7 @@ def http_get(url, timeout=15):
 
 
 def desktop_version():
-    """桌面端版本（如 0.1.01）：优先读 VERSION 文件，读不到退回 dpkg 查询。
+    """桌面端版本（如 0.1.03）：优先读 VERSION 文件，读不到退回 dpkg 查询。
 
     VERSION 是普通数据文件，打包时曾因 umask 077 被装成 600（nobody 所有），
     普通用户的更新器读不到 → 通知里显示“桌面端 v?”。打包脚本已修正为 644，
@@ -128,7 +135,7 @@ def desktop_version():
 
 
 def current_version():
-    """服务器版本（上游 app 版本，如 2.24.1），用于比对是否更新。"""
+    """服务器版本（上游 app 版本，如 2.24.3），用于比对是否更新。"""
     try:
         data = json.loads(PKG_JSON.read_text(encoding="utf-8"))
         return str(data.get("version", "")).lstrip("v").strip()
@@ -434,86 +441,140 @@ def _has_shared_source_patch(dst):
         return False
 
 
-def privileged_replace(src, dst, expected=None, patch_script=None):
-    """把 src/ 原子替换到只读系统目录 dst/，并在同一提权上下文重打共享源补丁。
+def _verify_patch_markers(app_dir):
+    """校验共享源补丁是否真正落地（不只看补丁脚本返回码）。"""
+    checks = {
+        "status": (Path(app_dir) / ".next/server/app/api/status/route.js", "LIBRETV_DATA"),
+        "source_test": (Path(app_dir) / ".next/server/app/api/source/test/route.js", "LTV_SHARE_SYNC"),
+    }
+    result = {}
+    for name, (rel, mark) in checks.items():
+        try:
+            result[name] = mark in rel.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            result[name] = False
+    # 前端"加载时应用服务器源"补丁标记（patch_shared_sources.py 的 FRONT_MARK）。
+    # 2.24.3 上游未打自动同步(__ltvSync)锚点，不能拿它当判据，否则误判补丁缺失。
+    try:
+        result["frontend"] = any(
+            "u(!0),(0,o.IQ)(t,{verified:t.verified})" in
+            f.read_text(encoding="utf-8", errors="replace")
+            for f in (Path(app_dir) / ".next/static/chunks").rglob("*.js"))
+    except Exception:
+        result["frontend"] = False
+    return result
 
-    deepin immutable 系统的 /usr 是只读 overlay，pkexec 拿 root 直接 cp 也会报
-    "只读文件系统"。因此按优先级尝试三条路径，每条执行后都校验 dst 版本是否
-    真的变成 expected——写入后校验，不依赖任何"解锁后改动是否保留"的假设：
 
-      1) deepin-immutable-ctl admin exec：系统 dpkg 适配器用的事务入口，
-         提权执行会把 overlay 改动合并进持久层（轻格壁纸靠 dpkg 走的就是它）。
-      2) deepin-immutable-writable enable/disable：临时把 /usr 变可写，替换后
-         恢复只读。disable 可能保留也可能丢弃改动，靠版本校验兜底。
-      3) 直接写：普通发行版 /usr 可写时无需任何解锁，最快。
+def build_server_deb(new_app, patch_script, version, tmp):
+    """在临时目录打共享源补丁，并构建一个只含 app/ 的 deb。
 
-    任一步失败自动把旧目录移回，原文件分毫不动，不留 .bak。
+    deepin immutable 的 `admin exec` 只支持 dpkg/apt，`file-op` 只支持单文件
+    cp/mv；短剧猫能靠 admin exec 成功是因为它只覆盖一个二进制文件。LitheTV
+    要换整个 app/ 目录树，`cp -r` 新建目录会被只读 overlay 拒绝
+    （2026-12-10 更新失败的根因）。所以目录替换必须走 dpkg。
+
+    补丁在临时目录以普通用户权限打（借系统 runtime/node 做 JS 语法校验），
+    打完把打好补丁的 app/ 封进 deb；安装后无需再在提权上下文执行 python。
+
+    返回 deb 路径；任一步失败返回 None。
     """
-    # 替换 + 补丁合成一段脚本，在同一提权上下文里一次做完。
-    # 补丁必须用系统目录里那份（patch_shared_sources.py 以自身路径定位 app/、runtime/），
-    # 不能用临时目录副本。
-    # 关键：补丁失败必须让该路径判定失败（exit 3），绝不能吞掉——否则装进去的是
-    # 无补丁的上游原版，共享源功能全丢，还会误报"更新成功"（2026-12-02 事故）。
-    patch_cmd = ""
-    if patch_script and Path(patch_script).exists():
-        patch_cmd = (
-            "; PY=%s; "
-            "if [ ! -f \"$PY\" ]; then exit 3; fi; "
-            "python3 \"$PY\" >/dev/null 2>&1 || exit 3"
-            % patch_script
-        )
-    base = (
-        "rm -rf '{dst}.new' '{dst}.old'; "
-        "cp -r '{src}' '{dst}.new' || {{ rm -rf '{dst}.new'; exit 1; }}; "
-        "mv '{dst}' '{dst}.old' || {{ rm -rf '{dst}.new'; exit 1; }}; "
-        "if mv '{dst}.new' '{dst}'; then rm -rf '{dst}.old'"
-        + patch_cmd +
-        "; else mv '{dst}.old' '{dst}' || true; rm -rf '{dst}.new'; exit 1; fi"
-    ).format(src=src, dst=dst)
+    try:
+        work = tmp / "patchwork"
+        work.mkdir(parents=True, exist_ok=True)
+        app_dir = work / "app"
+        shutil.copytree(new_app, app_dir)
 
-    admin_script = "command -v deepin-immutable-ctl >/dev/null 2>&1 && " \
-                   "deepin-immutable-ctl admin exec -- sh -c " \
-                   + json.dumps(base) + " || sh -c " + json.dumps(base)
-    writable_script = (
-        "W=deepin-immutable-writable; ENABLED=0; "
-        "if command -v $W >/dev/null 2>&1 && $W status -j 2>/dev/null | grep -q '\"enable\":false'; then "
-        "$W enable -y >/dev/null 2>&1 && ENABLED=1; fi; "
-        "sh -c " + json.dumps(base) + "; RC=$?; "
-        "if [ \"$ENABLED\" = 1 ]; then $W disable -y >/dev/null 2>&1; fi; exit $RC"
-    )
-    # (路径名, 实际交给提权 shell 的脚本)
-    attempts = [
-        ("immutable-admin-exec", admin_script),
-        ("immutable-writable", writable_script),
-        ("direct", base),
-    ]
-    for prefix in (["sudo", "-n"], ["pkexec"]):
-        for name, script in attempts:
+        py = work / "patch_shared_sources.py"
+        shutil.copy2(patch_script, py)
+        rt = work / "runtime"
+        rt.mkdir(exist_ok=True)
+        node_src = SRC_DIR / "runtime" / "node"
+        if not node_src.exists():
+            node_src = Path("/usr/share/lithetv/runtime/node")
+        if node_src.exists():
+            shutil.copy2(node_src, rt / "node")
+            os.chmod(rt / "node", 0o755)
+        else:
+            log("警告：找不到 runtime/node，JS 语法校验将不可用")
+
+        r = subprocess.run(["/usr/bin/python3", str(py)], cwd=str(work),
+                           capture_output=True, text=True, timeout=180)
+        marks = _verify_patch_markers(app_dir)
+        log("临时目录补丁: rc=%s, 标记=%s" % (
+            r.returncode, ",".join("%s:%s" % (k, "在" if v else "缺")
+                                   for k, v in marks.items())))
+        if r.returncode != 0 or not all(marks.values()):
+            log("补丁未全部落地，放弃构建 deb: %s" % (r.stderr or "").strip()[:200])
+            return None
+
+        # 补丁脚本会留 .ltvshared.bak，不能跟着装进系统
+        for bak in app_dir.rglob("*.ltvshared.bak"):
+            bak.unlink()
+
+        # 构建只含 app/ 的 deb：独立包名，不碰主包的文件清单
+        root = tmp / "debroot"
+        (root / "DEBIAN").mkdir(parents=True, exist_ok=True)
+        share = root / "usr/share/lithetv"
+        share.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(app_dir, share / "app")
+        for node in root.rglob("*"):
+            os.chmod(node, 0o755 if node.is_dir() else 0o644)
+        os.chmod(share / "app/server.js", 0o755)
+        control = (
+            "Package: lithetv-app\n"
+            "Version: %s\n"
+            "Section: utils\n"
+            "Priority: optional\n"
+            "Architecture: amd64\n"
+            "Maintainer: LEARCAT <learcat@users.noreply.github.com>\n"
+            "Depends: lithetv\n"
+            "Description: LitheTV server application (upstream LibreTV)\n"
+            " Next.js standalone with shared-source patch, installed via dpkg so\n"
+            " deepin immutable systems can update it transactionally.\n"
+        ) % version
+        (root / "DEBIAN/control").write_text(control, encoding="utf-8")
+        os.chmod(root / "DEBIAN/control", 0o644)
+        deb = tmp / ("lithetv-app_%s_amd64.deb" % version)
+        r = subprocess.run(
+            ["dpkg-deb", "--build", "--root-owner-group", str(root), str(deb)],
+            capture_output=True, text=True, timeout=180)
+        if r.returncode != 0 or not deb.exists():
+            log("deb 构建失败: %s" % (r.stderr or "").strip()[:200])
+            return None
+        log("服务器更新 deb 构建成功: %s (%d 字节)" % (deb.name, deb.stat().st_size))
+        return deb
+    except Exception as exc:
+        log("构建服务器 deb 异常: %s" % exc)
+        return None
+
+
+def install_server_deb(deb):
+    """通过 dpkg 安装服务器 app deb。
+
+    deepin immutable 必须走 `deepin-immutable-ctl admin exec -- dpkg -i`
+    （短剧猫/轻格壁纸能成功的事务入口）；普通发行版退回直接 dpkg -i。
+    提权顺序：sudo -n 静默 → pkexec 弹框。
+    """
+    deb = str(deb)
+    cmds = []
+    if shutil.which("deepin-immutable-ctl"):
+        cmds.append(["deepin-immutable-ctl", "admin", "exec", "--", "dpkg", "-i", deb])
+    cmds.append(["dpkg", "-i", deb])
+    for cmd in cmds:
+        for prefix in (["sudo", "-n"], ["pkexec"]):
             try:
-                r = subprocess.run(prefix + ["sh", "-c", script],
-                                   capture_output=True, text=True, timeout=240)
+                r = subprocess.run(prefix + cmd, capture_output=True, text=True,
+                                   timeout=300)
+                if r.returncode == 0:
+                    log("服务器 deb 安装成功: %s %s" % (prefix[0], cmd[0]))
+                    return True
+                log("服务器 deb 安装失败 %s %s: %s" % (
+                    prefix[0], cmd[0], (r.stderr or "").strip()[:200]))
             except FileNotFoundError:
-                break  # 该提权程序不存在，换下一种提权方式
+                break
             except subprocess.SubprocessError as exc:
-                log("路径 %s/%s 异常: %s" % (prefix[0], name, exc))
-                continue
-            got = _patched_version(dst)
-            patched = _has_shared_source_patch(dst)
-            ok = (r.returncode == 0
-                  and (not expected or parse_version(got) == parse_version(expected))
-                  and patched)
-            log("替换路径 %s/%s: rc=%s, 落地版本=%s, 共享源补丁=%s, 结果=%s" %
-                (prefix[0], name, r.returncode, got or "(无)",
-                 "在" if patched else "缺失", "成功" if ok else "未落地"))
-            if r.returncode == 3:
-                log("  该路径补丁执行失败（退出码3），换下一条")
-            if ok:
-                log("提权原子替换成功: %s → %s (%s/%s)" % (src, dst, prefix[0], name))
-                return True
-            if r.stderr:
-                log("  错误: %s" % (r.stderr or "").strip()[:200])
+                log("服务器 deb 安装异常 %s: %s" % (prefix[0], exc))
     return False
-
 
 def do_server_update():
     """服务器通道（由「软件更新」串联调用）：上游 GitHub → 原子替换 app/ → 重打补丁 → 重启。
@@ -585,29 +646,39 @@ def do_server_update():
             fail("包内版本 %s 与预期 %s 不符，已放弃安装" % (new_ver, latest))
             return
 
-        # 4) 停服务 -> 原子替换（不备份、不留 .bak，失败原目录分毫不动）
+        # 4) 停服务 -> 临时目录打补丁 -> 构建 deb -> dpkg 安装
         log("===== 停止服务 =====")
         if not ctl.stop_service():
             fail("旧服务无法停止，已放弃更新")
             return
 
-        # 提权原子替换只读系统目录，并在同一提权上下文重打共享源补丁。
-        # 补丁脚本必须用系统目录那份：它以自身路径定位 app/、runtime/。
-        log("===== 替换程序并应用共享源补丁 =====")
+        log("===== 构建服务器更新包（含共享源补丁）并安装 =====")
         patch_script = SRC_DIR / "patch_shared_sources.py"
         if not patch_script.exists():
-            log("警告：补丁脚本缺失，共享源功能将不可用: %s" % patch_script)
-        if not privileged_replace(str(new_app), str(APP_DIR),
-                                  expected=latest,
-                                  patch_script=str(patch_script) if patch_script.exists() else None):
-            log("提权原子替换失败，旧版本未改动，重启原服务")
-            fail("无权限替换系统文件，已保留原版本")
+            fail("共享源补丁脚本缺失，已放弃更新")
             ctl.start_service()
             return
-        log("已原子替换为新版本 v%s（无备份残留）" % latest)
+        srv_deb = build_server_deb(new_app, patch_script, latest, tmp)
+        if not srv_deb:
+            fail("共享源补丁或更新包构建失败，已放弃更新")
+            ctl.start_service()
+            return
+        if not install_server_deb(srv_deb):
+            fail("服务器更新包安装失败（dpkg 被拒），已保留原版本")
+            ctl.start_service()
+            return
+        got = _patched_version(APP_DIR)
+        marks = _verify_patch_markers(APP_DIR)
+        if parse_version(got) != parse_version(latest) or not all(marks.values()):
+            fail("更新未正确落地：版本=%s，补丁=%s，请重装桌面端 deb" % (
+                got or "(无)", ",".join("%s:%s" % (k, "在" if v else "缺")
+                                       for k, v in marks.items())))
+            ctl.start_service()
+            return
+        log("已通过 dpkg 安装服务器 v%s，共享源补丁全部落地" % latest)
 
-        # 补丁是否成功只影响共享源功能；替换已落地就继续启动新版本。
-        # 若补丁因故未生效，记录警告但不必中断启动（上层功能降级而非整体失败）。
+        # privileged_replace 已把补丁作为成功判据：返回 True 即版本与补丁都落地，
+        # 不会再出现"替换成功但共享源全丢"的静默降级。
 
         # 5) 启动并验证
         log("===== 启动新版本 =====")

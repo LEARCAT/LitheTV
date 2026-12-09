@@ -1,5 +1,5 @@
 Package: lithetv
-Version: 0.1.01
+Version: 0.1.03
 Section: multimedia
 Priority: optional
 Architecture: amd64
@@ -7,8 +7,8 @@ Depends: python3, python3-pyqt6, xdotool, libnotify-bin, xdg-utils, curl
 Recommends: librsvg2-bin, chromium | google-chrome-stable | microsoft-edge-stable
 Maintainer: LEARCAT
 Description: 轻格视频 LitheTV —— 基于 LibreTV 的桌面影视聚合封装
- 桌面封装版本 0.1.01；核心程序为 LibreSpark/LibreTV 上游官方 standalone 产物
- （内嵌服务器版本 2.24.1），版权归 LibreSpark 所有（AGPL-3.0）。托盘、共享源
+ 桌面封装版本 0.1.03；核心程序为 LibreSpark/LibreTV 上游官方 standalone 产物
+ （内嵌服务器版本 2.24.3），版权归 LibreSpark 所有（AGPL-3.0）。托盘、共享源
  补丁、更新器、deb 打包为本项目自行编写，详见 /usr/share/doc/lithetv/NOTICE.md。
  .
  本地 Web 服务（默认端口 8080）+ PyQt6 原生系统托盘：播放窗口 / 重启服务 /

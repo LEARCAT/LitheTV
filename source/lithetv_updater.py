@@ -4,7 +4,8 @@
 两条独立更新通道：
   · 服务器（程序本体，上游 LibreTV）：读 LibreSpark/LibreTV 的 GitHub releases
     （+ghfast 镜像），下载 standalone.tar.gz + SHA256SUMS 校验，在临时目录打
-    共享源补丁，封成只含 app/ 的 deb，再用
+    共享源补丁，封成独立包 lithetv-app 装到 /usr/share/lithetv-server/app
+    （与桌面主包 /usr/share/lithetv/app 零重叠），再用
     `deepin-immutable-ctl admin exec -- dpkg -i` 安装（普通发行版直接 dpkg -i）。
     这一步与短剧猫/轻格壁纸走的是同一事务入口——deepin immutable 的 admin exec
     只支持 dpkg/apt、file-op 只支持单文件，旧版用 cp -r 替换整个 app/ 目录
@@ -13,7 +14,7 @@
     双源取高，从 assets 里找 .deb（缺则拼标准路径），下载后提权 dpkg -i
     安装（sudo -n → pkexec → xdg-open 兜底）。
 
-双版本号：桌面端版本（VERSION 文件，如 0.1.03）与服务器版本（上游 app
+双版本号：桌面端版本（VERSION 文件，如 0.1.04）与服务器版本（上游 app
 的 package.json，如 2.24.3）分开显示，通知里两个都写出来。
 
 设计要点：
@@ -22,7 +23,7 @@
   · 简洁通知：更新全程只在开始和结束各弹一条，不做进度条、不原地刷新
     （旧版逐字节读 curl stderr 并同步弹 gdbus，会堵管道导致下载卡死）。
   · 顺序：点「软件更新」一次走完两个通道——先装桌面端 deb，再检查并
-    更新服务器 app，避免 deb 内嵌的旧 app 覆盖掉已更新的服务器。
+    更新服务器 app；服务器装在独立目录，桌面 deb 覆盖主包内嵌 app 不影响它。
     托盘已无单独「更新服务」入口；--update-server 仅作内部/手动备用。
   · 补丁强校验：status/source_test/前端三处标记缺一不可，缺任一处即中止
     更新，绝不把无补丁的上游原版装进系统（2026-12-02 事故教训）。
@@ -56,9 +57,16 @@ try:
     BASE.mkdir(parents=True, exist_ok=True)
 except OSError:
     pass
-APP_DIR = SRC_DIR / "app"          # 只读程序：Next.js standalone
-PKG_JSON = APP_DIR / "package.json"
+APP_DIR = SRC_DIR / "app"          # 主包内嵌的初始 app（只读程序：Next.js standalone）
+# 服务器更新包 lithetv-app 装在独立目录，与主包 /usr/share/lithetv/app 文件清单
+# 彻底分离；否则 dpkg -i 会报“正试图覆盖…它同时被包含于软件包 lithetv”（2026-12-30 事故）。
+LIVE_APP_DIR = Path("/usr/share/lithetv-server/app")
 LOCK_FILE = BASE / "updater.lock"
+
+
+def active_app_dir():
+    """当前实际生效的 app 目录：装了服务器更新包就用独立目录，否则用主包内嵌。"""
+    return LIVE_APP_DIR if (LIVE_APP_DIR / "package.json").exists() else APP_DIR
 
 # ---- 服务器通道：上游 LibreTV（只有 GitHub，无 Gitee 仓库）----
 REPO = "LibreSpark/LibreTV"
@@ -108,7 +116,7 @@ def http_get(url, timeout=15):
 
 
 def desktop_version():
-    """桌面端版本（如 0.1.03）：优先读 VERSION 文件，读不到退回 dpkg 查询。
+    """桌面端版本（如 0.1.04）：优先读 VERSION 文件，读不到退回 dpkg 查询。
 
     VERSION 是普通数据文件，打包时曾因 umask 077 被装成 600（nobody 所有），
     普通用户的更新器读不到 → 通知里显示“桌面端 v?”。打包脚本已修正为 644，
@@ -137,7 +145,7 @@ def desktop_version():
 def current_version():
     """服务器版本（上游 app 版本，如 2.24.3），用于比对是否更新。"""
     try:
-        data = json.loads(PKG_JSON.read_text(encoding="utf-8"))
+        data = json.loads((active_app_dir() / "package.json").read_text(encoding="utf-8"))
         return str(data.get("version", "")).lstrip("v").strip()
     except Exception as exc:
         log("读取当前版本失败: %s" % exc)
@@ -511,10 +519,11 @@ def build_server_deb(new_app, patch_script, version, tmp):
         for bak in app_dir.rglob("*.ltvshared.bak"):
             bak.unlink()
 
-        # 构建只含 app/ 的 deb：独立包名，不碰主包的文件清单
+        # 构建只含 app/ 的 deb：独立包名 + 独立安装目录 /usr/share/lithetv-server，
+        # 与主包 /usr/share/lithetv/app 文件清单零重叠，dpkg -i 永不报文件归属冲突。
         root = tmp / "debroot"
         (root / "DEBIAN").mkdir(parents=True, exist_ok=True)
-        share = root / "usr/share/lithetv"
+        share = root / "usr/share/lithetv-server"
         share.mkdir(parents=True, exist_ok=True)
         shutil.copytree(app_dir, share / "app")
         for node in root.rglob("*"):
@@ -529,8 +538,9 @@ def build_server_deb(new_app, patch_script, version, tmp):
             "Maintainer: LEARCAT <learcat@users.noreply.github.com>\n"
             "Depends: lithetv\n"
             "Description: LitheTV server application (upstream LibreTV)\n"
-            " Next.js standalone with shared-source patch, installed via dpkg so\n"
-            " deepin immutable systems can update it transactionally.\n"
+            " Next.js standalone with shared-source patch, installed into\n"
+            " /usr/share/lithetv-server/app via dpkg so deepin immutable systems\n"
+            " can update it transactionally without conflicting with the main package.\n"
         ) % version
         (root / "DEBIAN/control").write_text(control, encoding="utf-8")
         os.chmod(root / "DEBIAN/control", 0o644)
@@ -667,15 +677,15 @@ def do_server_update():
             fail("服务器更新包安装失败（dpkg 被拒），已保留原版本")
             ctl.start_service()
             return
-        got = _patched_version(APP_DIR)
-        marks = _verify_patch_markers(APP_DIR)
+        got = _patched_version(LIVE_APP_DIR)
+        marks = _verify_patch_markers(LIVE_APP_DIR)
         if parse_version(got) != parse_version(latest) or not all(marks.values()):
             fail("更新未正确落地：版本=%s，补丁=%s，请重装桌面端 deb" % (
                 got or "(无)", ",".join("%s:%s" % (k, "在" if v else "缺")
                                        for k, v in marks.items())))
             ctl.start_service()
             return
-        log("已通过 dpkg 安装服务器 v%s，共享源补丁全部落地" % latest)
+        log("已通过 dpkg 安装服务器 v%s 到 %s，共享源补丁全部落地" % (latest, LIVE_APP_DIR))
 
         # privileged_replace 已把补丁作为成功判据：返回 True 即版本与补丁都落地，
         # 不会再出现"替换成功但共享源全丢"的静默降级。

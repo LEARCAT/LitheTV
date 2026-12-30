@@ -11,4 +11,9 @@ if [ -f "$DATA_DIR/.env" ]; then
 fi
 set +a
 echo $$ > "$DATA_DIR/service.pid"
-exec "$APP_DIR/runtime/node" "$APP_DIR/app/server.js"
+# 服务器更新包 lithetv-app 装在独立目录 /usr/share/lithetv-server/app，
+# 与主包内嵌的 $APP_DIR/app 彻底分离（避免两个 deb 文件清单重叠导致 dpkg 拒绝）。
+# 优先使用独立服务器目录，未安装时回退到主包内嵌 app。
+LIVE_APP="/usr/share/lithetv-server/app"
+[ -f "$LIVE_APP/server.js" ] || LIVE_APP="$APP_DIR/app"
+exec "$APP_DIR/runtime/node" "$LIVE_APP/server.js"

@@ -7,7 +7,7 @@ for p in /proc/[0-9]*; do
     pid="${p##*/}"
     cmd="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null || true)"
     case "$cmd" in
-        *lithetv/app/server.js*|*share/lithetv/app/server.js*)
+        *lithetv/app/server.js*|*share/lithetv/app/server.js*|*lithetv-server/app/server.js*)
             kill "$pid" 2>/dev/null || true ;;
     esac
 done

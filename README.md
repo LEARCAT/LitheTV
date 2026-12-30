@@ -2,8 +2,8 @@
 
 一个基于 **LibreTV**（LibreSpark/LibreTV，AGPL-3.0）上游官方 standalone 产物做的桌面集成封装。本地起一个 Web 服务（默认 8080），托盘常驻，点一下打开播放窗口；局域网内其它设备访问本机地址即可共用同一套影视源。
 
-- 当前版本：**0.1.03**（桌面封装版本）
-- 内嵌服务器版本：**2.24.3**（上游 LibreTV）
+- 当前版本：**0.1.04**（桌面封装版本）
+- 内嵌服务器版本：**2.24.6**（上游 LibreTV）
 - 适用环境：deepin V25 / UOS / Debian / Ubuntu，amd64
 - 许可证：AGPL-3.0-or-later（沿用上游）；本项目自行编写部分随上游同许可证
 - 来源声明：[NOTICE.md](NOTICE.md)
@@ -15,19 +15,19 @@
 - **局域网共享源**：本机网页里增删改源或订阅会自动写回共享文件，局域网终端打开页面自动加载服务器源，无需逐台维护；仅服务器本机可写，其它终端只读。
 - **双通道更新**（统一入口：托盘「软件更新」，一次点击两个通道都走完）：
   - **桌面端**：读本项目 `learcat/lithetv` 的 Gitee / GitHub releases 双源取高，下载 `lithetv_x.xx_amd64.deb`，提权 `dpkg -i` 安装（`sudo -n` → `pkexec` 弹框 → 系统安装器兜底），跟轻格壁纸/分窗一致。
-  - **服务器**：读上游 `LibreSpark/LibreTV` 的 GitHub releases（+ghfast 镜像，上游无 Gitee 仓库），下载 standalone 包 + SHA256 校验，在临时目录打共享源补丁后封成只含 `app/` 的 deb，用 `deepin-immutable-ctl admin exec -- dpkg -i` 安装（普通发行版直接 `dpkg -i`），再重启验证。顺序固定为「先桌面端 deb，再服务器」，避免 deb 内嵌的旧 app 覆盖已更新的服务器；两个通道都无新版才提示“已是最新版本”。
+  - **服务器**：读上游 `LibreSpark/LibreTV` 的 GitHub releases（+ghfast 镜像，上游无 Gitee 仓库），下载 standalone 包 + SHA256 校验，在临时目录打共享源补丁后封成独立包 `lithetv-app`，装到独立目录 `/usr/share/lithetv-server/app`（与桌面主包 `/usr/share/lithetv/app` 文件清单零重叠，避免 dpkg 报文件归属冲突），用 `deepin-immutable-ctl admin exec -- dpkg -i` 安装（普通发行版直接 `dpkg -i`），再重启验证。`start.sh` 优先使用独立服务器目录、未安装时回退主包内嵌 app；两个通道都无新版才提示“已是最新版本”。
   - 托盘启动 5 秒后静默检查两个通道，有新版才弹一条通知；简洁通知无进度条。
-- **双版本号**：桌面端版本（0.1.03，本仓库发布）与服务器版本（2.24.3，跟随上游）分开显示，通知里两个都写出来。
-- **deepin 只读 /usr 适配**：两个通道统一走 dpkg 事务入口（`admin exec -- dpkg -i`），与轻格短剧/轻格壁纸同一机制。旧版用 `cp -r` 替换整个 `app/` 目录会被只读 overlay 拒绝（短剧猫只覆盖单个二进制文件所以正常），新版改为先把打好补丁的 app 封成 deb 再交给 dpkg。安装后校验版本与 status / source\_test / 前端三处共享源补丁标记，缺一即中止。
+- **双版本号**：桌面端版本（0.1.04，本仓库发布）与服务器版本（2.24.6，跟随上游）分开显示，通知里两个都写出来。
+- **deepin 只读 /usr 适配**：两个通道统一走 dpkg 事务入口（`admin exec -- dpkg -i`），与轻格短剧/轻格壁纸同一机制。旧版用 `cp -r` 替换整个 `app/` 目录会被只读 overlay 拒绝（短剧猫只覆盖单个二进制文件所以正常），改为先把打好补丁的 app 封成 deb 再交给 dpkg；而若该 deb 与桌面主包写同一路径，dpkg 又会拒绝跨包覆盖同一文件（2026-12-30 事故），故进一步把服务器 app 拆到独立目录 `/usr/share/lithetv-server/app`。安装后校验版本与 status / source\_test / 前端三处共享源补丁标记，缺一即中止。
 
 ## 安装
 
-图形方式：双击 `lithetv_0.1.03_amd64.deb`，用系统安装器安装（弹密码框时输入开机密码）。
+图形方式：双击 `lithetv_0.1.04_amd64.deb`，用系统安装器安装（弹密码框时输入开机密码）。
 
 命令行方式：
 
 ```bash
-sudo dpkg -i lithetv_0.1.03_amd64.deb
+sudo dpkg -i lithetv_0.1.04_amd64.deb
 sudo apt-get install -f   # 缺依赖时
 ```
 
